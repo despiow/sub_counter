@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compteur de subs Twitch</title>
+<style>
+  /* =========================================================
+     CONFIG : colle ici le Client ID de ton application Twitch
+     (https://dev.twitch.tv/console/apps)
+     ========================================================= */
+</style>
+<script>
+  const CLIENT_ID = "COLLE_TON_CLIENT_ID_ICI";
+  const POLL_SECONDS = 30; // fréquence de mise à jour
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  :root { --color:#ffffff; --accent:#9146ff; --size:64px; }
+  html, body { margin:0; padding:0; background:transparent; font-family:'Montserrat', system-ui, sans-serif; }
+
+  /* ---------- OVERLAY ---------- */
+  #overlay { display:none; padding:10px 16px; color:var(--color); }
+  .counter { display:inline-flex; flex-direction:column; gap:8px; }
+  .line { display:flex; align-items:baseline; gap:.35em; font-weight:800; font-size:var(--size); line-height:1;
+          text-shadow:0 2px 6px rgba(0,0,0,.75), 0 0 2px rgba(0,0,0,.9); }
+  .label { font-size:.45em; font-weight:600; letter-spacing:.08em; opacity:.9; }
+  .num { display:inline-block; transition:transform .25s ease; }
+  .num.bump { animation:bump .6s ease; }
+  @keyframes bump { 0%{transform:scale(1)} 30%{transform:scale(1.35); color:var(--accent)} 100%{transform:scale(1)} }
+  .bar { height:calc(var(--size) * .16); min-height:6px; border-radius:999px; background:rgba(0,0,0,.35);
+         overflow:hidden; box-shadow:0 1px 4px rgba(0,0,0,.6); }
+  .fill { height:100%; width:0; background:var(--accent); border-radius:999px; transition:width .8s cubic-bezier(.2,.9,.3,1.2); }
+  .err { font-size:14px; font-weight:600; color:#ff6b6b; text-shadow:0 1px 3px #000; display:none; }
+
+  /* ---------- PAGE DE CONFIG ---------- */
+  #setup { display:none; max-width:640px; margin:40px auto; padding:28px; background:#18181b; color:#efeff1;
+           border-radius:14px; box-shadow:0 10px 40px rgba(0,0,0,.4); }
+  body.setup-mode { background:#0e0e10; }
+  #setup h1 { margin:0 0 6px; font-size:24px; }
+  #setup p { color:#adadb8; line-height:1.5; }
+  .btn { display:inline-block; background:#9146ff; color:#fff; border:0; border-radius:8px; padding:12px 18px;
+         font:600 15px inherit; font-family:inherit; cursor:pointer; text-decoration:none; }
+  .btn:hover { background:#772ce8; }
+  .btn.ghost { background:#2f2f35; } .btn.ghost:hover { background:#3a3a3d; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+  .row label { display:flex; gap:8px; align-items:center; color:#efeff1; }
+  input[type=text], input[type=number] { background:#0e0e10; color:#efeff1; border:1px solid #3a3a3d; border-radius:6px; padding:8px; font-family:inherit; }
+  input[type=color] { width:40px; height:32px; border:0; background:none; }
+  textarea { width:100%; box-sizing:border-box; background:#0e0e10; color:#bf94ff; border:1px solid #3a3a3d; border-radius:8px;
+             padding:10px; font-family:monospace; font-size:12px; height:90px; resize:vertical; }
+  .warn { background:#3b2a00; color:#ffd37a; padding:10px 12px; border-radius:8px; font-size:14px; }
+  .preview { background:repeating-conic-gradient(#2a2a2e 0% 25%, #222226 0% 50%) 50% / 20px 20px; border-radius:10px; padding:16px; margin-top:8px; }
+  .preview iframe { width:100%; height:140px; border:0; background:transparent; }
+</style>
+</head>
+<body>
+
+<!-- ================= OVERLAY ================= -->
+<div id="overlay">
+  <div class="counter">
+    <div class="line">
+      <span class="label" id="label">SUBS</span>
+      <span><span class="num" id="cur">0</span>/<span id="goal">10</span></span>
+    </div>
+    <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<!-- ================= CONFIG ================= -->
+<div id="setup">
+  <h1>Compteur de subs Twitch</h1>
+  <div id="step-login">
+    <p>Connecte-toi avec ton compte Twitch pour générer ton URL d'overlay. Chaque streamer se connecte avec <b>son propre</b> compte : ton pote ouvre cette même page et obtient son URL à lui.</p>
+    <div id="cid-warn" class="warn" style="display:none">Le Client ID n'est pas encore renseigné en haut du fichier (<code>CLIENT_ID</code>).</div>
+    <div class="row"><button class="btn" id="login">Se connecter avec Twitch</button></div>
+  </div>
+
+  <div id="step-done" style="display:none">
+    <p>Connecté en tant que <b id="who"></b>. Personnalise, puis copie l'URL dans une <b>Source navigateur</b> OBS.</p>
+    <div class="row">
+      <label>Texte <input type="text" id="o-label" value="SUBS" size="8"></label>
+      <label>Taille <input type="number" id="o-size" value="64" min="16" max="200" style="width:70px"></label>
+      <label>Texte <input type="color" id="o-color" value="#ffffff"></label>
+      <label>Barre <input type="color" id="o-accent" value="#9146ff"></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="o-bar" checked> Barre de progression</label>
+      <label><input type="checkbox" id="o-self"> Retirer 1 (si ta propre sub est comptée)</label>
+    </div>
+    <textarea id="url" readonly></textarea>
+    <div class="row">
+      <button class="btn" id="copy">Copier l'URL</button>
+      <button class="btn ghost" id="test">Tester l'animation</button>
+      <span id="copied" style="color:#00f593;display:none">Copié !</span>
+    </div>
+    <div class="preview"><iframe id="prev"></iframe></div>
+    <p style="font-size:13px">⚠️ Cette URL contient ton jeton Twitch : ne la montre pas en stream et ne la partage pas. Le jeton expire au bout d'un moment (environ 2 mois) : si le compteur affiche « Reconnexion nécessaire », reviens ici et reconnecte-toi.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  const qs = new URLSearchParams(location.search);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const baseUrl = location.origin + location.pathname;
+
+  // Règle de l'objectif : toujours la dizaine au-dessus (0→10, 11→20, 50→60)
+  const goalFor = n => (Math.floor(n / 10) + 1) * 10;
+
+  if (qs.get("overlay") === "1") return runOverlay();
+  runSetup();
+
+  /* ------------------------- OVERLAY ------------------------- */
+  function runOverlay() {
+    document.getElementById("overlay").style.display = "block";
+    const root = document.documentElement.style;
+    if (qs.get("color"))  root.setProperty("--color", "#" + qs.get("color"));
+    if (qs.get("accent")) root.setProperty("--accent", "#" + qs.get("accent"));
+    if (qs.get("size"))   root.setProperty("--size", parseInt(qs.get("size"), 10) + "px");
+    const label = qs.has("label") ? qs.get("label") : "SUBS";
+    const labelEl = document.getElementById("label");
+    labelEl.textContent = label; if (!label) labelEl.style.display = "none";
+    if (qs.get("bar") === "0") document.getElementById("bar").style.display = "none";
+
+    const offset = parseInt(qs.get("offset") || "0", 10);
+    const token = hash.get("token");
+    let last = null;
+
+    function render(n) {
+      n = Math.max(0, n);
+      const goal = goalFor(n), prevStep = goal - 10;
+      const cur = document.getElementById("cur");
+      cur.textContent = n;
+      document.getElementById("goal").textContent = goal;
+      document.getElementById("fill").style.width = ((n - prevStep) / 10 * 100) + "%";
+      if (last !== null && n > last) { cur.classList.remove("bump"); void cur.offsetWidth; cur.classList.add("bump"); }
+      last = n;
+    }
+    function showErr(msg) { const e = document.getElementById("err"); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
+
+    // Mode démo : ?overlay=1&demo=1
+    if (qs.get("demo") === "1") {
+      let n = 0; render(n);
+      setInterval(() => render(n = n >= 25 ? 0 : n + 1), 900);
+      return;
+    }
+    if (!token) { render(0); showErr("Pas de jeton : génère l'URL depuis la page de config"); return; }
+
+    let userId = null;
+    async function validate() {
+      const r = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: "OAuth " + token } });
+      if (r.status === 401) throw new Error("expired");
+      const j = await r.json(); userId = j.user_id; return j;
+    }
+    async function poll() {
+      try {
+        if (!userId) await validate();
+        const r = await fetch("https://api.twitch.tv/helix/subscriptions?first=1&broadcaster_id=" + userId, {
+          headers: { "Client-Id": CLIENT_ID, Authorization: "Bearer " + token }
+        });
+        if (r.status === 401) throw new Error("expired");
+        if (!r.ok) throw new Error("http " + r.status);
+        const j = await r.json();
+        render((j.total || 0) - offset);
+        showErr("");
+      } catch (e) {
+        showErr(e.message === "expired" ? "Reconnexion nécessaire" : "");
+        if (last === null) render(0);
+      }
+    }
+    poll();
+    setInterval(poll, POLL_SECONDS * 1000);
+    setInterval(() => { validate().catch(() => {}); }, 60 * 60 * 1000); // Twitch demande une validation horaire
+  }
+
+  /* ------------------------- CONFIG ------------------------- */
+  function runSetup() {
+    document.body.classList.add("setup-mode");
+    document.getElementById("setup").style.display = "block";
+    if (!CLIENT_ID || CLIENT_ID.startsWith("COLLE")) document.getElementById("cid-warn").style.display = "block";
+
+    document.getElementById("login").onclick = () => {
+      const state = Math.random().toString(36).slice(2);
+      sessionStorage.setItem("oauth_state", state);
+      const u = new URL("https://id.twitch.tv/oauth2/authorize");
+      u.search = new URLSearchParams({
+        client_id: CLIENT_ID, redirect_uri: baseUrl, response_type: "token",
+        scope: "channel:read:subscriptions", state, force_verify: "true"
+      });
+      location.href = u.toString();
+    };
+
+    const token = hash.get("access_token");
+    if (!token) return;
+    if (hash.get("state") !== sessionStorage.getItem("oauth_state")) { alert("Erreur de sécurité (state). Réessaie."); return; }
+    history.replaceState(null, "", baseUrl);
+
+    fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: "OAuth " + token } })
+      .then(r => r.json()).then(info => {
+        document.getElementById("step-login").style.display = "none";
+        document.getElementById("step-done").style.display = "block";
+        document.getElementById("who").textContent = info.login;
+        const ids = ["o-label","o-size","o-color","o-accent","o-bar","o-self"];
+        ids.forEach(id => document.getElementById(id).addEventListener("input", update));
+        update();
+
+        function buildUrl(demo) {
+          const p = new URLSearchParams({ overlay: "1" });
+          p.set("label", document.getElementById("o-label").value);
+          p.set("size", document.getElementById("o-size").value);
+          p.set("color", document.getElementById("o-color").value.slice(1));
+          p.set("accent", document.getElementById("o-accent").value.slice(1));
+          if (!document.getElementById("o-bar").checked) p.set("bar", "0");
+          if (document.getElementById("o-self").checked) p.set("offset", "1");
+          if (demo) { p.set("demo", "1"); return baseUrl + "?" + p; }
+          return baseUrl + "?" + p + "#token=" + encodeURIComponent(token);
+        }
+        function update() {
+          document.getElementById("url").value = buildUrl(false);
+          document.getElementById("prev").src = buildUrl(false);
+        }
+        document.getElementById("test").onclick = () => { document.getElementById("prev").src = buildUrl(true); };
+        document.getElementById("copy").onclick = () => {
+          navigator.clipboard.writeText(buildUrl(false)).then(() => {
+            const c = document.getElementById("copied"); c.style.display = "inline";
+            setTimeout(() => c.style.display = "none", 1500);
+          });
+        };
+      });
+  }
+})();
+</script>
+</body>
+</html>
